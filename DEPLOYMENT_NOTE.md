@@ -13,6 +13,20 @@ Render supplies `DATABASE_URL` from the PostgreSQL service and generates
 `SESSION_SECRET`. On startup, the app initializes its schema from
 `database/schema_fms.sql`. The web process binds to Render's `PORT`.
 
+## Password reset email
+
+Set the following environment variables for the web service to enable password
+reset:
+
+- `RESET_EMAIL_BASE_URL`: the public HTTPS URL of the deployed app, without a
+  trailing slash.
+- `SMTP_HOST` and optionally `SMTP_PORT` (defaults to `587`).
+- `SMTP_FROM`: the sender address. If omitted, `SMTP_USER` is used.
+- `SMTP_USER` and `SMTP_PASSWORD` when authentication is required.
+
+The app uses SMTP with STARTTLS. Reset links expire after 30 minutes and are
+invalidated after use or when a new reset is requested.
+
 ## Google Maps
 
 The farm map uses Google Maps when `GOOGLE_MAPS_API_KEY` is configured; otherwise

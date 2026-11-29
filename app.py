@@ -5,7 +5,11 @@ from psycopg2 import pool, extras
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from datetime import datetime, date
+from email.message import EmailMessage
+import hashlib
 import os
+import secrets
+import smtplib
 import uuid
 from functools import wraps
 import logging
@@ -147,6 +151,38 @@ def owner_required(f):
     return decorated
 
 
+def send_password_reset_email(recipient, reset_url):
+    smtp_host = os.environ.get('SMTP_HOST')
+    smtp_user = os.environ.get('SMTP_USER')
+    smtp_password = os.environ.get('SMTP_PASSWORD')
+    sender = os.environ.get('SMTP_FROM') or smtp_user
+    if not smtp_host or not sender or not os.environ.get('RESET_EMAIL_BASE_URL'):
+        raise RuntimeError(
+            'Password reset email requires SMTP_HOST, SMTP_FROM (or SMTP_USER), '
+            'and RESET_EMAIL_BASE_URL.'
+        )
+    if bool(smtp_user) != bool(smtp_password):
+        raise RuntimeError('SMTP_USER and SMTP_PASSWORD must both be configured.')
+
+    message = EmailMessage()
+    message['Subject'] = 'Reset your Farm Management System password'
+    message['From'] = sender
+    message['To'] = recipient
+    message.set_content(
+        'We received a request to reset the password for your Farm Management '
+        f'System account. Use this link within 30 minutes:\n\n{reset_url}\n\n'
+        'If you did not request this, you can ignore this email.'
+    )
+
+    with smtplib.SMTP(smtp_host, int(os.environ.get('SMTP_PORT', '587')), timeout=10) as smtp:
+        smtp.ehlo()
+        smtp.starttls()
+        smtp.ehlo()
+        if smtp_user:
+            smtp.login(smtp_user, smtp_password)
+        smtp.send_message(message)
+
+
 # ─── Auth Routes ─────────────────────────────────────────────────────────────
 
 @app.route('/login', methods=['GET', 'POST'])
@@ -187,6 +223,126 @@ def login():
         finally:
             release_db_connection(conn)
     return render_template('login.html')
+
+
+@app.route('/forgot-password', methods=['GET', 'POST'])
+def forgot_password():
+    if request.method == 'POST':
+        email = request.form.get('email', '').strip()
+        if not email:
+            flash('Enter the email address associated with your account.', 'error')
+            return render_template('forgot_password.html')
+
+        conn = get_db_connection()
+        if not conn:
+            flash('Password reset is temporarily unavailable. Please try again later.', 'error')
+            return render_template('forgot_password.html')
+        cursor = None
+        try:
+            cursor = conn.cursor(cursor_factory=extras.RealDictCursor)
+            cursor.execute("SELECT id, email FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
+            user = cursor.fetchone()
+            cursor.close()
+            cursor = None
+            if user:
+                token = secrets.token_urlsafe(32)
+                token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+                cursor = conn.cursor()
+                cursor.execute("DELETE FROM password_reset_tokens WHERE user_id = %s", (user['id'],))
+                cursor.execute("""
+                    INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+                    VALUES (%s, %s, CURRENT_TIMESTAMP + INTERVAL '30 minutes')
+                """, (user['id'], token_hash))
+                reset_url = os.environ.get('RESET_EMAIL_BASE_URL', '').rstrip('/') + url_for(
+                    'reset_password', token=token
+                )
+                send_password_reset_email(user['email'], reset_url)
+                conn.commit()
+                cursor.close()
+                cursor = None
+            else:
+                conn.rollback()
+            flash(
+                'If an account exists for that email, a password reset link has been sent.',
+                'success'
+            )
+        except Exception:
+            logging.exception('Password reset request failed')
+            conn.rollback()
+            flash(
+                'If an account exists for that email, a password reset link has been sent.',
+                'success'
+            )
+        finally:
+            if cursor and not cursor.closed:
+                cursor.close()
+            release_db_connection(conn)
+    return render_template('forgot_password.html')
+
+
+@app.route('/reset-password/<token>', methods=['GET', 'POST'])
+def reset_password(token):
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    conn = get_db_connection()
+    if not conn:
+        flash('Password reset is temporarily unavailable. Please try again later.', 'error')
+        return redirect(url_for('forgot_password'))
+
+    cursor = None
+    try:
+        cursor = conn.cursor(cursor_factory=extras.RealDictCursor)
+        cursor.execute("""
+            SELECT user_id FROM password_reset_tokens
+            WHERE token_hash = %s AND expires_at > CURRENT_TIMESTAMP
+            {lock_clause}
+        """.format(lock_clause='FOR UPDATE' if request.method == 'POST' else ''), (token_hash,))
+        reset_record = cursor.fetchone()
+        if not reset_record:
+            conn.rollback()
+            cursor.close()
+            flash('This password reset link is invalid or has expired.', 'error')
+            return redirect(url_for('forgot_password'))
+
+        if request.method == 'GET':
+            conn.rollback()
+            cursor.close()
+            return render_template('reset_password.html', token=token)
+
+        password = request.form.get('password', '')
+        confirm_password = request.form.get('confirm_password', '')
+        if len(password) < 8:
+            conn.rollback()
+            cursor.close()
+            flash('Your new password must be at least 8 characters long.', 'error')
+            return render_template('reset_password.html', token=token)
+        if password != confirm_password:
+            conn.rollback()
+            cursor.close()
+            flash('The passwords do not match.', 'error')
+            return render_template('reset_password.html', token=token)
+
+        cursor.execute(
+            "UPDATE users SET password_hash = %s WHERE id = %s",
+            (generate_password_hash(password), reset_record['user_id'])
+        )
+        cursor.execute(
+            "DELETE FROM password_reset_tokens WHERE user_id = %s",
+            (reset_record['user_id'],)
+        )
+        conn.commit()
+        cursor.close()
+        session.clear()
+        flash('Your password has been reset. You can now sign in.', 'success')
+        return redirect(url_for('login'))
+    except Exception:
+        logging.exception('Password reset failed')
+        conn.rollback()
+        flash('We could not reset your password. Please try again.', 'error')
+        return redirect(url_for('forgot_password'))
+    finally:
+        if cursor and not cursor.closed:
+            cursor.close()
+        release_db_connection(conn)
 
 
 @app.route('/register', methods=['GET', 'POST'])
@@ -1746,6 +1902,7 @@ def update_profile():
             if new_password:
                 cursor.execute("UPDATE users SET username = %s, email = %s, password_hash = %s WHERE id = %s",
                                (username, email, generate_password_hash(new_password), user_id))
+                cursor.execute("DELETE FROM password_reset_tokens WHERE user_id = %s", (user_id,))
             else:
                 cursor.execute("UPDATE users SET username = %s, email = %s WHERE id = %s",
                                (username, email, user_id))

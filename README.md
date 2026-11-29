@@ -117,6 +117,12 @@ pip install -r requirements.txt
 Set `DATABASE_URL` to your PostgreSQL connection string and `SESSION_SECRET` to a
 random secret before starting the application.
 
+To enable password-reset emails, configure `RESET_EMAIL_BASE_URL` with the
+public site URL, `SMTP_HOST`, `SMTP_PORT` (587 by default), and `SMTP_FROM`.
+Configure `SMTP_USER` and `SMTP_PASSWORD` when the SMTP server requires
+authentication. The app sends reset links over STARTTLS; each link expires after
+30 minutes and can be used once.
+
 ### Step 4: Initialize and run the application
 
 ```bash
