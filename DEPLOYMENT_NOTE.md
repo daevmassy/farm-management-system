@@ -16,8 +16,8 @@ Render supplies `DATABASE_URL` from the PostgreSQL service and generates
 ## Internal password recovery
 
 Password recovery uses an internal recovery PIN; no email or SMTP configuration
-is needed. Users set a recovery PIN (at least 12 characters) in **Profile &
-Settings** before they need it. After a failed sign-in, they can use **Forgot
+is needed. After creating an account, users can set a recovery PIN (at least 4
+letters or numbers) in **Profile & Settings**. After a failed sign-in, they can use **Forgot
 password?** and provide their account email, recovery PIN, and a new password.
 
 If an account has not set a recovery PIN, a farm owner or manager can reset a

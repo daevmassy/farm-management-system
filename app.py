@@ -7,6 +7,7 @@ from werkzeug.utils import secure_filename
 from datetime import datetime, date
 import click
 import os
+import re
 import uuid
 from functools import wraps
 import logging
@@ -332,13 +333,16 @@ def register():
         username = request.form.get('username', '').strip()
         email = request.form.get('email', '').strip()
         password = request.form.get('password', '')
-        role = request.form.get('role', 'field_worker')
+        role = request.form.get('role', '')
         farm_name = request.form.get('farm_name', '').strip()
         farm_location = request.form.get('farm_location', '').strip()
         farm_area = request.form.get('farm_area', '')
 
         if not all([username, email, password, farm_name]):
             flash('Please fill in all required fields.', 'error')
+            return render_template('register.html')
+        if role not in ROLES:
+            flash('Please select a valid role.', 'error')
             return render_template('register.html')
 
         conn = get_db_connection()
@@ -388,8 +392,12 @@ def register():
             session['farm_name'] = farm_name
             session['avatar_path'] = ''
             session['farm_logo'] = ''
-            flash(f'Account created! Welcome to {farm_name}, {username}!', 'success')
-            return redirect(url_for('index'))
+            flash(
+                f'Account created! Welcome to {farm_name}, {username}. '
+                'Set a recovery PIN in Profile & Settings so you can reset your password.',
+                'success'
+            )
+            return redirect(url_for('profile', _anchor='recovery-pin'))
         except Exception as e:
             logging.error(f"Register error: {e}")
             conn.rollback()
@@ -1889,8 +1897,8 @@ def update_recovery_pin():
     recovery_pin = request.form.get('recovery_pin', '').strip()
     confirm_recovery_pin = request.form.get('confirm_recovery_pin', '').strip()
 
-    if len(recovery_pin) < 12:
-        flash('Your recovery PIN must be at least 12 characters long.', 'error')
+    if not re.fullmatch(r'[A-Za-z0-9]{4,}', recovery_pin):
+        flash('Your recovery PIN must be at least 4 letters or numbers.', 'error')
         return redirect(url_for('profile'))
     if recovery_pin != confirm_recovery_pin:
         flash('The recovery PINs do not match.', 'error')

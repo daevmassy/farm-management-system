@@ -20,24 +20,15 @@
             {% endfor %}{% endif %}
         {% endwith %}
         <form method="POST" action="{{ url_for('register') }}" class="auth-form">
-            <p style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted);margin-bottom:10px;">Select Your Role</p>
-            <div class="role-cards">
-                <label class="role-card">
-                    <input type="radio" name="role" value="owner" checked>
-                    <div><div class="role-card-label"><i class="fas fa-crown" style="color:#a855f7;margin-right:5px;"></i>Owner</div><div class="role-card-desc">Full access + farm setup</div></div>
-                </label>
-                <label class="role-card">
-                    <input type="radio" name="role" value="manager">
-                    <div><div class="role-card-label"><i class="fas fa-user-tie" style="color:#3b82f6;margin-right:5px;"></i>Manager</div><div class="role-card-desc">Manage all operations</div></div>
-                </label>
-                <label class="role-card">
-                    <input type="radio" name="role" value="field_worker">
-                    <div><div class="role-card-label"><i class="fas fa-hard-hat" style="color:#f59e0b;margin-right:5px;"></i>Field Worker</div><div class="role-card-desc">Log daily activities</div></div>
-                </label>
-                <label class="role-card">
-                    <input type="radio" name="role" value="accountant">
-                    <div><div class="role-card-label"><i class="fas fa-calculator" style="color:#22c55e;margin-right:5px;"></i>Accountant</div><div class="role-card-desc">Financial records</div></div>
-                </label>
+            <div class="form-group">
+                <label for="role">Select Your Role *</label>
+                <select id="role" name="role" required>
+                    <option value="" selected disabled>Choose your role...</option>
+                    <option value="owner">Owner — Full access + farm setup</option>
+                    <option value="manager">Manager — Manage all operations</option>
+                    <option value="field_worker">Field Worker — Log daily activities</option>
+                    <option value="accountant">Accountant — Financial records</option>
+                </select>
             </div>
             <div class="form-row" style="grid-template-columns:1fr 1fr;">
                 <div class="form-group">
@@ -79,10 +70,11 @@
     </div>
 </div>
 <script>
-const roleInputs = document.querySelectorAll('input[name=role]');
+const roleSelect = document.getElementById('role');
 const ownerFields = document.getElementById('ownerFields');
-roleInputs.forEach(r => r.addEventListener('change', () => {
-    ownerFields.style.display = r.value === 'owner' ? '' : 'none';
-}));
+roleSelect.addEventListener('change', () => {
+    ownerFields.style.display = roleSelect.value === 'owner' ? '' : 'none';
+});
+ownerFields.style.display = roleSelect.value === 'owner' ? '' : 'none';
 </script>
 {% endblock %}

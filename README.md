@@ -117,8 +117,9 @@ pip install -r requirements.txt
 Set `DATABASE_URL` to your PostgreSQL connection string and `SESSION_SECRET` to a
 random secret before starting the application.
 
-Password recovery does not require email or SMTP. Users can set a recovery PIN
-of at least 12 characters in **Profile & Settings**, then use their email and
+Password recovery does not require email or SMTP. After creating an account,
+users can set a recovery PIN of at least 4 letters or numbers in **Profile &
+Settings**, then use their email and
 PIN on **Forgot password?** after a failed sign-in. If a team member has not set
 a PIN, a farm owner or manager can reset their password from the **Team** page.
 If the locked-out account is the farm owner, a system administrator must
