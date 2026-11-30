@@ -121,6 +121,9 @@ Password recovery does not require email or SMTP. Users can set a recovery PIN
 of at least 12 characters in **Profile & Settings**, then use their email and
 PIN on **Forgot password?** after a failed sign-in. If a team member has not set
 a PIN, a farm owner or manager can reset their password from the **Team** page.
+If the locked-out account is the farm owner, a system administrator must
+verify their identity and run `flask --app app reset-user-password` from a
+trusted terminal with `DATABASE_URL` configured. See [DEPLOYMENT_NOTE.md](DEPLOYMENT_NOTE.md).
 
 ### Step 4: Initialize and run the application
 

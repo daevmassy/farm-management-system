@@ -5,6 +5,7 @@ from psycopg2 import pool, extras
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from datetime import datetime, date
+import click
 import os
 import uuid
 from functools import wraps
@@ -106,6 +107,51 @@ def init_db():
         conn.rollback()
         raise
     finally:
+        release_db_connection(conn)
+
+
+@app.cli.command('reset-user-password')
+def reset_user_password():
+    """Reset an account after an operator has verified its owner out of band."""
+    email = click.prompt('Account email').strip()
+    new_password = click.prompt(
+        'New password',
+        hide_input=True,
+        confirmation_prompt='Confirm new password'
+    )
+
+    if len(new_password) < 6:
+        raise click.ClickException('The password must be at least 6 characters long.')
+
+    init_pool()
+    conn = get_db_connection()
+    if not conn:
+        raise click.ClickException('Database connection is unavailable.')
+
+    cursor = None
+    try:
+        cursor = conn.cursor(cursor_factory=extras.RealDictCursor)
+        cursor.execute("SELECT id, username FROM users WHERE email = %s", (email,))
+        user = cursor.fetchone()
+        if not user:
+            conn.rollback()
+            raise click.ClickException('No account was found for that email.')
+
+        cursor.execute(
+            "UPDATE users SET password_hash = %s WHERE id = %s",
+            (generate_password_hash(new_password), user['id'])
+        )
+        conn.commit()
+        click.echo(f"Password reset for {user['username']}.")
+    except click.ClickException:
+        raise
+    except Exception as e:
+        logging.exception("Operator password reset failed")
+        conn.rollback()
+        raise click.ClickException('Could not reset the password. Check the server logs.') from e
+    finally:
+        if cursor:
+            cursor.close()
         release_db_connection(conn)
 
 

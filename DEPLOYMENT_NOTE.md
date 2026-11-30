@@ -24,6 +24,18 @@ If an account has not set a recovery PIN, a farm owner or manager can reset a
 team member's password from the **Team** page and share the temporary password
 securely.
 
+If the locked-out account belongs to the farm owner, a system administrator
+must verify the owner's identity outside the app, then run this command from a
+trusted terminal with the app's `DATABASE_URL` configured:
+
+```bash
+flask --app app reset-user-password
+```
+
+The command prompts for the account email and a new password without echoing
+the password. Do not expose this command through a public web route or share
+server/database credentials with the account holder.
+
 ## Google Maps
 
 The farm map uses Google Maps when `GOOGLE_MAPS_API_KEY` is configured; otherwise
