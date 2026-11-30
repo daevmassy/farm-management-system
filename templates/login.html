@@ -22,18 +22,20 @@
         <form method="POST" action="{{ url_for('login') }}" class="auth-form">
             <div class="form-group">
                 <label>Email Address</label>
-                <input type="email" name="email" placeholder="your@email.com" required autofocus>
+                <input type="email" name="email" placeholder="your@email.com" value="{{ email or '' }}" required autofocus>
             </div>
             <div class="form-group">
                 <label>Password</label>
                 <input type="password" name="password" placeholder="Enter your password" required>
             </div>
-            <div class="auth-form-link">
-                <a href="{{ url_for('forgot_password') }}">Forgot your password?</a>
-            </div>
             <button type="submit" class="btn btn-primary auth-submit">
                 <i class="fas fa-sign-in-alt"></i> Sign In
             </button>
+            {% if login_failed %}
+            <a href="{{ url_for('forgot_password') }}" class="btn btn-outline auth-submit" style="display:block;text-align:center;margin-top:10px;">
+                <i class="fas fa-key"></i> Forgot password?
+            </a>
+            {% endif %}
         </form>
         <p style="text-align:center;margin-top:18px;font-size:13px;color:var(--text-muted);">
             New to FarmMS? <a href="{{ url_for('register') }}" style="color:var(--primary);text-decoration:none;font-weight:600;">Create an account</a>

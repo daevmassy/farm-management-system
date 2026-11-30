@@ -5,11 +5,7 @@ from psycopg2 import pool, extras
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from datetime import datetime, date
-from email.message import EmailMessage
-import hashlib
 import os
-import secrets
-import smtplib
 import uuid
 from functools import wraps
 import logging
@@ -151,51 +147,20 @@ def owner_required(f):
     return decorated
 
 
-def send_password_reset_email(recipient, reset_url):
-    smtp_host = os.environ.get('SMTP_HOST')
-    smtp_user = os.environ.get('SMTP_USER')
-    smtp_password = os.environ.get('SMTP_PASSWORD')
-    sender = os.environ.get('SMTP_FROM') or smtp_user
-    if not smtp_host or not sender or not os.environ.get('RESET_EMAIL_BASE_URL'):
-        raise RuntimeError(
-            'Password reset email requires SMTP_HOST, SMTP_FROM (or SMTP_USER), '
-            'and RESET_EMAIL_BASE_URL.'
-        )
-    if bool(smtp_user) != bool(smtp_password):
-        raise RuntimeError('SMTP_USER and SMTP_PASSWORD must both be configured.')
-
-    message = EmailMessage()
-    message['Subject'] = 'Reset your Farm Management System password'
-    message['From'] = sender
-    message['To'] = recipient
-    message.set_content(
-        'We received a request to reset the password for your Farm Management '
-        f'System account. Use this link within 30 minutes:\n\n{reset_url}\n\n'
-        'If you did not request this, you can ignore this email.'
-    )
-
-    with smtplib.SMTP(smtp_host, int(os.environ.get('SMTP_PORT', '587')), timeout=10) as smtp:
-        smtp.ehlo()
-        smtp.starttls()
-        smtp.ehlo()
-        if smtp_user:
-            smtp.login(smtp_user, smtp_password)
-        smtp.send_message(message)
-
-
 # ─── Auth Routes ─────────────────────────────────────────────────────────────
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if 'user_id' in session:
         return redirect(url_for('index'))
+    login_failed = False
     if request.method == 'POST':
         email = request.form.get('email', '').strip()
         password = request.form.get('password', '')
         conn = get_db_connection()
         if not conn:
             flash('Database connection error.', 'error')
-            return render_template('login.html')
+            return render_template('login.html', login_failed=login_failed, email=email)
         try:
             cursor = conn.cursor(cursor_factory=extras.RealDictCursor)
             cursor.execute("""
@@ -217,132 +182,100 @@ def login():
                 return redirect(url_for('index'))
             else:
                 flash('Invalid email or password.', 'error')
+                login_failed = True
         except Exception as e:
             logging.error(f"Login error: {e}")
             flash('An error occurred. Please try again.', 'error')
         finally:
             release_db_connection(conn)
-    return render_template('login.html')
+    return render_template('login.html', login_failed=login_failed, email=request.form.get('email', '').strip())
+
+
+PASSWORD_RESET_ATTEMPT_LIMIT = 5
+DUMMY_RECOVERY_PIN_HASH = generate_password_hash(uuid.uuid4().hex)
+
+
+def record_password_reset_attempt(cursor, remote_address):
+    cursor.execute("""
+        INSERT INTO password_reset_attempts (ip_address, window_started_at, attempts)
+        VALUES (%s, CURRENT_TIMESTAMP, 1)
+        ON CONFLICT (ip_address) DO UPDATE SET
+            attempts = CASE
+                WHEN password_reset_attempts.window_started_at <= CURRENT_TIMESTAMP - INTERVAL '15 minutes' THEN 1
+                ELSE password_reset_attempts.attempts + 1
+            END,
+            window_started_at = CASE
+                WHEN password_reset_attempts.window_started_at <= CURRENT_TIMESTAMP - INTERVAL '15 minutes' THEN CURRENT_TIMESTAMP
+                ELSE password_reset_attempts.window_started_at
+            END
+        RETURNING attempts
+    """, (remote_address or 'unknown',))
+    return cursor.fetchone()['attempts']
 
 
 @app.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password():
-    if request.method == 'POST':
-        email = request.form.get('email', '').strip()
-        if not email:
-            flash('Enter the email address associated with your account.', 'error')
-            return render_template('forgot_password.html')
+    if request.method == 'GET':
+        return render_template('forgot_password.html')
 
-        conn = get_db_connection()
-        if not conn:
-            flash('Password reset is temporarily unavailable. Please try again later.', 'error')
-            return render_template('forgot_password.html')
-        cursor = None
-        try:
-            cursor = conn.cursor(cursor_factory=extras.RealDictCursor)
-            cursor.execute("SELECT id, email FROM users WHERE LOWER(email) = LOWER(%s)", (email,))
-            user = cursor.fetchone()
-            cursor.close()
-            cursor = None
-            if user:
-                token = secrets.token_urlsafe(32)
-                token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM password_reset_tokens WHERE user_id = %s", (user['id'],))
-                cursor.execute("""
-                    INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
-                    VALUES (%s, %s, CURRENT_TIMESTAMP + INTERVAL '30 minutes')
-                """, (user['id'], token_hash))
-                reset_url = os.environ.get('RESET_EMAIL_BASE_URL', '').rstrip('/') + url_for(
-                    'reset_password', token=token
-                )
-                send_password_reset_email(user['email'], reset_url)
-                conn.commit()
-                cursor.close()
-                cursor = None
-            else:
-                conn.rollback()
-            flash(
-                'If an account exists for that email, a password reset link has been sent.',
-                'success'
-            )
-        except Exception:
-            logging.exception('Password reset request failed')
-            conn.rollback()
-            flash(
-                'If an account exists for that email, a password reset link has been sent.',
-                'success'
-            )
-        finally:
-            if cursor and not cursor.closed:
-                cursor.close()
-            release_db_connection(conn)
-    return render_template('forgot_password.html')
+    email = request.form.get('email', '').strip()
+    recovery_pin = request.form.get('recovery_pin', '').strip()
+    new_password = request.form.get('new_password', '')
+    confirm_password = request.form.get('confirm_password', '')
 
-
-@app.route('/reset-password/<token>', methods=['GET', 'POST'])
-def reset_password(token):
-    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
     conn = get_db_connection()
     if not conn:
-        flash('Password reset is temporarily unavailable. Please try again later.', 'error')
-        return redirect(url_for('forgot_password'))
+        flash('Database connection error. Please try again.', 'error')
+        return render_template('forgot_password.html', email=email)
 
     cursor = None
     try:
         cursor = conn.cursor(cursor_factory=extras.RealDictCursor)
-        cursor.execute("""
-            SELECT user_id FROM password_reset_tokens
-            WHERE token_hash = %s AND expires_at > CURRENT_TIMESTAMP
-            {lock_clause}
-        """.format(lock_clause='FOR UPDATE' if request.method == 'POST' else ''), (token_hash,))
-        reset_record = cursor.fetchone()
-        if not reset_record:
-            conn.rollback()
-            cursor.close()
-            flash('This password reset link is invalid or has expired.', 'error')
-            return redirect(url_for('forgot_password'))
+        if record_password_reset_attempt(cursor, request.remote_addr) > PASSWORD_RESET_ATTEMPT_LIMIT:
+            conn.commit()
+            flash('Too many reset attempts. Please wait 15 minutes and try again.', 'error')
+            return render_template('forgot_password.html', email=email)
 
-        if request.method == 'GET':
-            conn.rollback()
-            cursor.close()
-            return render_template('reset_password.html', token=token)
-
-        password = request.form.get('password', '')
-        confirm_password = request.form.get('confirm_password', '')
-        if len(password) < 8:
-            conn.rollback()
-            cursor.close()
-            flash('Your new password must be at least 8 characters long.', 'error')
-            return render_template('reset_password.html', token=token)
-        if password != confirm_password:
-            conn.rollback()
-            cursor.close()
-            flash('The passwords do not match.', 'error')
-            return render_template('reset_password.html', token=token)
+        if len(new_password) < 6:
+            flash('Your new password must be at least 6 characters long.', 'error')
+            conn.commit()
+            return render_template('forgot_password.html', email=email)
+        if new_password != confirm_password:
+            flash('The new passwords do not match.', 'error')
+            conn.commit()
+            return render_template('forgot_password.html', email=email)
 
         cursor.execute(
-            "UPDATE users SET password_hash = %s WHERE id = %s",
-            (generate_password_hash(password), reset_record['user_id'])
+            "SELECT id, recovery_pin_hash FROM users WHERE email = %s",
+            (email,)
         )
-        cursor.execute(
-            "DELETE FROM password_reset_tokens WHERE user_id = %s",
-            (reset_record['user_id'],)
-        )
+        user = cursor.fetchone()
+        pin_hash = user['recovery_pin_hash'] if user and user['recovery_pin_hash'] else DUMMY_RECOVERY_PIN_HASH
+        pin_matches = check_password_hash(pin_hash, recovery_pin)
+        if user and user['recovery_pin_hash'] and pin_matches:
+            cursor.execute(
+                "UPDATE users SET password_hash = %s WHERE id = %s",
+                (generate_password_hash(new_password), user['id'])
+            )
+            conn.commit()
+            session.clear()
+            flash('Password reset successfully. You can now sign in with your new password.', 'success')
+            return redirect(url_for('login'))
+
         conn.commit()
-        cursor.close()
-        session.clear()
-        flash('Your password has been reset. You can now sign in.', 'success')
-        return redirect(url_for('login'))
-    except Exception:
-        logging.exception('Password reset failed')
+        flash(
+            'Unable to reset the password. Check your email and recovery PIN, or contact your farm owner or manager if you have not set a PIN.',
+            'error'
+        )
+    except Exception as e:
+        logging.error(f"Password reset error: {e}")
         conn.rollback()
-        flash('We could not reset your password. Please try again.', 'error')
-        return redirect(url_for('forgot_password'))
+        flash('An error occurred. Please try again.', 'error')
     finally:
-        if cursor and not cursor.closed:
+        if cursor:
             cursor.close()
         release_db_connection(conn)
+    return render_template('forgot_password.html', email=email)
 
 
 @app.route('/register', methods=['GET', 'POST'])
@@ -1797,6 +1730,58 @@ def delete_team_member(user_id):
     return redirect(url_for('team'))
 
 
+@app.route('/team/reset-password/<int:user_id>', methods=['POST'])
+@login_required
+@manage_required
+def reset_team_member_password(user_id):
+    farm_id = session.get('farm_id')
+    if user_id == session.get('user_id'):
+        flash('Use your profile settings to change your own password.', 'error')
+        return redirect(url_for('team'))
+
+    new_password = request.form.get('new_password', '')
+    confirm_password = request.form.get('confirm_password', '')
+    if len(new_password) < 6:
+        flash('The new password must be at least 6 characters long.', 'error')
+        return redirect(url_for('team'))
+    if new_password != confirm_password:
+        flash('The passwords do not match.', 'error')
+        return redirect(url_for('team'))
+
+    conn = get_db_connection()
+    if not conn:
+        flash('Database connection error. Please try again.', 'error')
+        return redirect(url_for('team'))
+    cursor = None
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT role FROM users WHERE id = %s AND farm_id = %s", (user_id, farm_id))
+        target = cursor.fetchone()
+        if not target:
+            flash('Team member not found in your farm.', 'error')
+            conn.rollback()
+            return redirect(url_for('team'))
+        if session.get('role') != 'owner' and target[0] in MANAGE_ROLES:
+            flash('Only the farm owner can reset an owner or manager password.', 'error')
+            conn.rollback()
+            return redirect(url_for('team'))
+        cursor.execute(
+            "UPDATE users SET password_hash = %s WHERE id = %s AND farm_id = %s",
+            (generate_password_hash(new_password), user_id, farm_id)
+        )
+        conn.commit()
+        flash('Password reset. Share the temporary password securely and ask them to change it in Profile.', 'success')
+    except Exception as e:
+        logging.error(f"Team password reset error: {e}")
+        conn.rollback()
+        flash('Failed to reset the team member password.', 'error')
+    finally:
+        if cursor:
+            cursor.close()
+        release_db_connection(conn)
+    return redirect(url_for('team'))
+
+
 # ─── Profile & Settings ───────────────────────────────────────────────────────
 
 IMAGE_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
@@ -1830,7 +1815,15 @@ def profile():
         return redirect(url_for('index'))
     try:
         cursor = conn.cursor(cursor_factory=extras.RealDictCursor)
-        cursor.execute("SELECT u.*, f.name as farm_name, f.logo_path, f.location, f.total_area, f.area_unit, f.description FROM users u LEFT JOIN farms f ON u.farm_id = f.id WHERE u.id = %s", (user_id,))
+        cursor.execute("""
+            SELECT u.id, u.username, u.email, u.role, u.avatar_path, u.created_at,
+                   u.recovery_pin_hash IS NOT NULL AS has_recovery_pin,
+                   f.name AS farm_name, f.logo_path, f.location, f.total_area,
+                   f.area_unit, f.description
+            FROM users u
+            LEFT JOIN farms f ON u.farm_id = f.id
+            WHERE u.id = %s
+        """, (user_id,))
         user = cursor.fetchone()
         cursor.close()
     except Exception as e:
@@ -1839,6 +1832,62 @@ def profile():
     finally:
         release_db_connection(conn)
     return render_template('profile.html', user=user)
+
+
+@app.route('/profile/recovery-pin', methods=['POST'])
+@login_required
+def update_recovery_pin():
+    user_id = session.get('user_id')
+    current_password = request.form.get('current_password', '')
+    current_recovery_pin = request.form.get('current_recovery_pin', '').strip()
+    recovery_pin = request.form.get('recovery_pin', '').strip()
+    confirm_recovery_pin = request.form.get('confirm_recovery_pin', '').strip()
+
+    if len(recovery_pin) < 12:
+        flash('Your recovery PIN must be at least 12 characters long.', 'error')
+        return redirect(url_for('profile'))
+    if recovery_pin != confirm_recovery_pin:
+        flash('The recovery PINs do not match.', 'error')
+        return redirect(url_for('profile'))
+
+    conn = get_db_connection()
+    if not conn:
+        flash('Database connection error. Please try again.', 'error')
+        return redirect(url_for('profile'))
+    cursor = None
+    try:
+        cursor = conn.cursor(cursor_factory=extras.RealDictCursor)
+        cursor.execute(
+            "SELECT password_hash, recovery_pin_hash FROM users WHERE id = %s",
+            (user_id,)
+        )
+        user = cursor.fetchone()
+        if not user or not check_password_hash(user['password_hash'], current_password):
+            conn.rollback()
+            flash('Enter your current password to set a recovery PIN.', 'error')
+            return redirect(url_for('profile'))
+        if user['recovery_pin_hash'] and not check_password_hash(
+            user['recovery_pin_hash'], current_recovery_pin
+        ):
+            conn.rollback()
+            flash('Enter your current recovery PIN to change it.', 'error')
+            return redirect(url_for('profile'))
+
+        cursor.execute(
+            "UPDATE users SET recovery_pin_hash = %s WHERE id = %s",
+            (generate_password_hash(recovery_pin), user_id)
+        )
+        conn.commit()
+        flash('Recovery PIN saved. Keep it private; you will need it to reset your password.', 'success')
+    except Exception as e:
+        logging.error(f"Recovery PIN update error: {e}")
+        conn.rollback()
+        flash('Failed to save your recovery PIN. Please try again.', 'error')
+    finally:
+        if cursor:
+            cursor.close()
+        release_db_connection(conn)
+    return redirect(url_for('profile'))
 
 
 @app.route('/profile/avatar', methods=['POST'])
@@ -1902,7 +1951,6 @@ def update_profile():
             if new_password:
                 cursor.execute("UPDATE users SET username = %s, email = %s, password_hash = %s WHERE id = %s",
                                (username, email, generate_password_hash(new_password), user_id))
-                cursor.execute("DELETE FROM password_reset_tokens WHERE user_id = %s", (user_id,))
             else:
                 cursor.execute("UPDATE users SET username = %s, email = %s WHERE id = %s",
                                (username, email, user_id))

@@ -13,19 +13,16 @@ Render supplies `DATABASE_URL` from the PostgreSQL service and generates
 `SESSION_SECRET`. On startup, the app initializes its schema from
 `database/schema_fms.sql`. The web process binds to Render's `PORT`.
 
-## Password reset email
+## Internal password recovery
 
-Set the following environment variables for the web service to enable password
-reset:
+Password recovery uses an internal recovery PIN; no email or SMTP configuration
+is needed. Users set a recovery PIN (at least 12 characters) in **Profile &
+Settings** before they need it. After a failed sign-in, they can use **Forgot
+password?** and provide their account email, recovery PIN, and a new password.
 
-- `RESET_EMAIL_BASE_URL`: the public HTTPS URL of the deployed app, without a
-  trailing slash.
-- `SMTP_HOST` and optionally `SMTP_PORT` (defaults to `587`).
-- `SMTP_FROM`: the sender address. If omitted, `SMTP_USER` is used.
-- `SMTP_USER` and `SMTP_PASSWORD` when authentication is required.
-
-The app uses SMTP with STARTTLS. Reset links expire after 30 minutes and are
-invalidated after use or when a new reset is requested.
+If an account has not set a recovery PIN, a farm owner or manager can reset a
+team member's password from the **Team** page and share the temporary password
+securely.
 
 ## Google Maps
 

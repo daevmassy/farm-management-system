@@ -20,7 +20,7 @@
             <tr>
                 <th>Member</th><th>Email</th><th>Role</th>
                 <th>Active Tasks</th><th>Joined</th>
-                {% if session.get('role') == 'owner' %}<th>Actions</th>{% endif %}
+                {% if session.get('role') in ['owner', 'manager'] %}<th>Actions</th>{% endif %}
             </tr>
         </thead>
         <tbody>
@@ -45,13 +45,29 @@
                 {% endif %}
             </td>
             <td>{{ m.created_at.strftime('%d %b %Y') if m.created_at else '—' }}</td>
-            {% if session.get('role') == 'owner' %}
+            {% if session.get('role') in ['owner', 'manager'] %}
             <td>
                 {% if m.id != session.get('user_id') %}
+                <details>
+                    <summary class="btn btn-outline btn-sm" style="cursor:pointer;">Reset password</summary>
+                    <form method="POST" action="{{ url_for('reset_team_member_password', user_id=m.id) }}" style="min-width:220px;margin-top:8px;">
+                        <div class="form-group">
+                            <label class="form-label">Temporary password</label>
+                            <input type="password" name="new_password" class="form-control" minlength="6" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Confirm password</label>
+                            <input type="password" name="confirm_password" class="form-control" minlength="6" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-sm">Reset password</button>
+                    </form>
+                </details>
+                {% if session.get('role') == 'owner' %}
                 <form method="POST" action="{{ url_for('delete_team_member', user_id=m.id) }}" style="display:inline;" onsubmit="return confirm('Remove {{ m.username }} from the team?')">
                     <button type="submit" class="btn btn-danger btn-sm btn-icon"><i class="fas fa-user-minus"></i></button>
                 </form>
-                {% else %}
+                {% endif %}
+                {% elif session.get('role') == 'owner' %}
                 <span style="font-size:12px;color:var(--text-muted);">Owner</span>
                 {% endif %}
             </td>

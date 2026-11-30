@@ -19,18 +19,19 @@ CREATE TABLE IF NOT EXISTS users (
     username VARCHAR(100) UNIQUE NOT NULL,
     email VARCHAR(200) UNIQUE NOT NULL,
     password_hash VARCHAR(500) NOT NULL,
+    recovery_pin_hash VARCHAR(500),
     role VARCHAR(50) DEFAULT 'field_worker',
     farm_id INTEGER REFERENCES farms(id) ON DELETE SET NULL,
     avatar_path VARCHAR(500),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS password_reset_tokens (
-    id SERIAL PRIMARY KEY,
-    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-    token_hash VARCHAR(64) NOT NULL UNIQUE,
-    expires_at TIMESTAMP NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_pin_hash VARCHAR(500);
+
+CREATE TABLE IF NOT EXISTS password_reset_attempts (
+    ip_address VARCHAR(64) PRIMARY KEY,
+    window_started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    attempts INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS fields (

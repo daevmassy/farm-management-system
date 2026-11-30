@@ -117,11 +117,10 @@ pip install -r requirements.txt
 Set `DATABASE_URL` to your PostgreSQL connection string and `SESSION_SECRET` to a
 random secret before starting the application.
 
-To enable password-reset emails, configure `RESET_EMAIL_BASE_URL` with the
-public site URL, `SMTP_HOST`, `SMTP_PORT` (587 by default), and `SMTP_FROM`.
-Configure `SMTP_USER` and `SMTP_PASSWORD` when the SMTP server requires
-authentication. The app sends reset links over STARTTLS; each link expires after
-30 minutes and can be used once.
+Password recovery does not require email or SMTP. Users can set a recovery PIN
+of at least 12 characters in **Profile & Settings**, then use their email and
+PIN on **Forgot password?** after a failed sign-in. If a team member has not set
+a PIN, a farm owner or manager can reset their password from the **Team** page.
 
 ### Step 4: Initialize and run the application
 
